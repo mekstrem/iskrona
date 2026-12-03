@@ -21,7 +21,7 @@ import (
 )
 
 func TestDeriveFeesUsesSkillsAndNPCStandings(t *testing.T) {
-	station := eveStation{CorporationID: 1, FactionID: 2}
+	station := eveStation{OwnerID: 1, FactionID: 2}
 	skills := eveSkills{Skills: []eveSkill{{SkillID: accountingID, CurrentLevel: 5}, {SkillID: brokerSkillID, CurrentLevel: 5}}}
 	standings := []eveStanding{{FromID: 1, FromType: "npc_corp", Standing: 10}, {FromID: 2, FromType: "faction", Standing: 10}}
 	broker, tax, accounting, brokerRelations := deriveFees(skills, standings, station)
@@ -42,6 +42,8 @@ func TestResolveStationDefaultsToJita44(t *testing.T) {
 		switch r.URL.Path {
 		case "/latest/universe/stations/60003760/":
 			return jsonResponse(http.StatusOK, `{"name":"Jita IV - Moon 4 - Caldari Navy Assembly Plant","owner":1000035,"race_id":1}`)
+		case "/latest/corporations/1000035/":
+			return jsonResponse(http.StatusOK, `{"faction_id":500001}`)
 		default:
 			t.Fatalf("path = %s", r.URL.Path)
 		}
@@ -54,16 +56,69 @@ func TestResolveStationDefaultsToJita44(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if station.ID != jita44ID || station.Name != jita44Name {
+	if station.ID != jita44ID || station.Name != jita44Name || station.FactionID != 500001 {
 		t.Fatalf("station = %#v", station)
 	}
 }
 
-func TestFactionForRace(t *testing.T) {
-	for _, tc := range []struct{ race, faction int64 }{{1, 500001}, {2, 500002}, {4, 500003}, {8, 500004}, {99, 0}} {
-		if got := factionForRace(tc.race); got != tc.faction {
-			t.Errorf("factionForRace(%d) = %d, want %d", tc.race, got, tc.faction)
+func TestResolveStationUsesOwnerStandingsForBrokerFee(t *testing.T) {
+	c := &eveClient{httpClient: &http.Client{Transport: roundTripper(func(r *http.Request) *http.Response {
+		switch r.URL.Path {
+		case "/latest/universe/stations/60000001/":
+			return jsonResponse(http.StatusOK, `{"name":"Sisters of EVE Station","owner":1000130,"race_id":1}`)
+		case "/latest/corporations/1000130/":
+			if r.Method != http.MethodGet || r.Header.Get("Authorization") != "" {
+				t.Fatalf("corporation lookup should be a public GET, got %s with Authorization %q", r.Method, r.Header.Get("Authorization"))
+			}
+			return jsonResponse(http.StatusOK, `{"faction_id":500016}`)
+		default:
+			t.Fatalf("unexpected request: %s %s", r.Method, r.URL)
+			return nil
 		}
+	})}}
+	station, err := c.resolveStation(context.Background(), "60000001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	standings := []eveStanding{
+		{FromID: 500001, FromType: "faction", Standing: 1},
+		{FromID: 500016, FromType: "faction", Standing: 8},
+		{FromID: 1000130, FromType: "npc_corp", Standing: 5},
+	}
+	broker, _, _, _ := deriveFees(eveSkills{}, standings, station)
+	if math.Abs(broker-.0266) > 1e-9 {
+		t.Fatalf("broker fee = %.5f, want .02660 using Sisters faction and owner standings", broker)
+	}
+}
+
+func TestResolveStationOwnerFactionErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+		want   string
+	}{
+		{"missing faction", http.StatusOK, `{}`, "selected station owner has no NPC faction"},
+		{"zero faction", http.StatusOK, `{"faction_id":0}`, "selected station owner has no NPC faction"},
+		{"request failure", http.StatusServiceUnavailable, `{}`, "load station owner corporation: 503 test"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &eveClient{httpClient: &http.Client{Transport: roundTripper(func(r *http.Request) *http.Response {
+				switch r.URL.Path {
+				case "/latest/universe/stations/60000001/":
+					return jsonResponse(http.StatusOK, `{"name":"NPC Station","owner":1000130,"race_id":1}`)
+				case "/latest/corporations/1000130/":
+					return jsonResponse(tc.status, tc.body)
+				default:
+					t.Fatalf("unexpected request: %s %s", r.Method, r.URL)
+					return nil
+				}
+			})}}
+			_, err := c.resolveStation(context.Background(), "60000001")
+			if err == nil || err.Error() != tc.want {
+				t.Fatalf("error = %v, want %q", err, tc.want)
+			}
+		})
 	}
 }
 
@@ -306,6 +361,8 @@ func TestLoginPersistsDerivedFeesAuthorizationAndOutput(t *testing.T) {
 		switch r.URL.String() {
 		case "https://esi.test/latest/universe/stations/60003760/":
 			return jsonResponse(http.StatusOK, `{"name":"Jita IV - Moon 4 - Caldari Navy Assembly Plant","owner":1000035,"race_id":1}`)
+		case "https://esi.test/latest/corporations/1000035/":
+			return jsonResponse(http.StatusOK, `{"faction_id":500001}`)
 		case "https://sso.test/token":
 			return jsonResponse(http.StatusOK, `{"access_token":"access","refresh_token":"new-refresh"}`)
 		case "https://esi.test/latest/characters/42/skills/":
@@ -370,6 +427,8 @@ func TestLoginDoesNotPersistConfigWhenCredentialSaveFails(t *testing.T) {
 		switch r.URL.Path {
 		case "/latest/universe/stations/60003760/":
 			return jsonResponse(http.StatusOK, `{"name":"Jita IV - Moon 4 - Caldari Navy Assembly Plant","owner":1000035,"race_id":1}`)
+		case "/latest/corporations/1000035/":
+			return jsonResponse(http.StatusOK, `{"faction_id":500001}`)
 		case "/token":
 			return jsonResponse(http.StatusOK, `{"access_token":"access","refresh_token":"new-refresh"}`)
 		case "/latest/characters/42/skills/":
@@ -436,6 +495,8 @@ func TestFirstLoginConfigSaveFailureLeavesNoCredentialAfterLogout(t *testing.T) 
 		switch r.URL.Path {
 		case "/latest/universe/stations/60003760/":
 			return jsonResponse(http.StatusOK, `{"name":"Jita IV - Moon 4 - Caldari Navy Assembly Plant","owner":1000035,"race_id":1}`)
+		case "/latest/corporations/1000035/":
+			return jsonResponse(http.StatusOK, `{"faction_id":500001}`)
 		case "/token":
 			return jsonResponse(http.StatusOK, fmt.Sprintf(`{"access_token":"x.%s.y","refresh_token":"new-refresh"}`, payload))
 		case "/latest/characters/42/skills/":
@@ -510,6 +571,8 @@ func TestLoginConfigSaveFailureRollsBackAuthorization(t *testing.T) {
 				switch r.URL.Path {
 				case "/latest/universe/stations/60003760/":
 					return jsonResponse(http.StatusOK, `{"name":"Jita IV - Moon 4 - Caldari Navy Assembly Plant","owner":1000035,"race_id":1}`)
+				case "/latest/corporations/1000035/":
+					return jsonResponse(http.StatusOK, `{"faction_id":500001}`)
 				case "/token":
 					return jsonResponse(http.StatusOK, `{"access_token":"access","refresh_token":"new-refresh"}`)
 				case "/latest/characters/42/skills/":

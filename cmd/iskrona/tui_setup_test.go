@@ -475,6 +475,8 @@ func TestLoginFeesSetupStateAndCancellation(t *testing.T) {
 				switch {
 				case strings.Contains(r.URL.Path, "/universe/stations/"):
 					return jsonResponse(http.StatusOK, `{"name":"Jita 4-4","owner":1000035,"race_id":1}`)
+				case strings.HasSuffix(r.URL.Path, "/corporations/1000035/"):
+					return jsonResponse(http.StatusOK, `{"faction_id":500001}`)
 				case strings.Contains(r.URL.Path, "/skills/"):
 					return jsonResponse(http.StatusOK, `{"skills":[]}`)
 				case strings.Contains(r.URL.Path, "/standings/"):
