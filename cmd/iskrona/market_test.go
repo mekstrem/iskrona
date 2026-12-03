@@ -269,19 +269,20 @@ func TestFormatDisplayUnits(t *testing.T) {
 
 func TestProfitExampleScalesAndAppliesFees(t *testing.T) {
 	for _, tc := range []struct {
-		name               string
-		units, sell        int64
-		sellTax            float64
-		cost, revenue, net int64
+		name                string
+		units, sell         int64
+		sellBroker, sellTax float64
+		cost, revenue, net  int64
 	}{
-		{"one unit at both floors", 1, 20_000, .075, 20_000, 8_500, -11_500},
-		{"only buy floor", 20, 20_000, .075, 210_000, 358_000, 148_000},
-		{"both fees above the floor", 50, 20_000, .075, 515_000, 895_000, 380_000},
-		{"zero proceeds", 1, 10_000, 0, 20_000, 0, -20_000},
-		{"negative proceeds", 1, 5_000, .075, 20_000, -5_375, -25_375},
+		{"one unit at both floors", 1, 20_000, .03, .075, 20_000, 8_500, -11_500},
+		{"only buy floor", 20, 20_000, .03, .075, 210_000, 358_000, 148_000},
+		{"only sell floor", 40, 20_000, .01, .075, 412_000, 730_000, 318_000},
+		{"both fees above the floor", 50, 20_000, .03, .075, 515_000, 895_000, 380_000},
+		{"zero proceeds", 1, 10_000, .03, 0, 20_000, 0, -20_000},
+		{"negative proceeds", 1, 5_000, .03, .075, 20_000, -5_375, -25_375},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cost, revenue, profit, ok := profitExample(10_000, tc.sell, tc.units, .03, .03, tc.sellTax, "npc")
+			cost, revenue, profit, ok := profitExample(10_000, tc.sell, tc.units, .03, tc.sellBroker, tc.sellTax, "npc")
 			if !ok || cost != tc.cost || revenue != tc.revenue || profit != tc.net {
 				t.Fatalf("profit example = %d/%d/%d, ok = %v; want %d/%d/%d", cost, revenue, profit, ok, tc.cost, tc.revenue, tc.net)
 			}
