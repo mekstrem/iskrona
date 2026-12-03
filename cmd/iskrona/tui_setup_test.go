@@ -49,29 +49,21 @@ func feeSetupKey(m feeSetupModel, key string) (feeSetupModel, tea.Cmd) {
 }
 
 func TestFeeSetupOnlyNewConfigsArePending(t *testing.T) {
-	for _, kind := range []string{"new", "current", "empty", "legacy in place", "legacy tenal", "current tenal"} {
+	for _, kind := range []string{"new", "current", "empty", "legacy in place"} {
 		t.Run(kind, func(t *testing.T) {
 			path := useIsolatedUserConfigDir(t)
 			data := "[fees]\nbroker = 0.031\nsales_tax = 0.043\n"
-			destination := path
-			if strings.Contains(kind, "legacy") {
+			if kind == "legacy in place" {
 				data = "broker_fee = 0.031\nsales_tax = 0.043\n"
 			}
 			if kind == "empty" {
 				data = ""
 			}
-			if strings.Contains(kind, "tenal") {
-				var err error
-				destination, err = legacyConfigPath()
-				if err != nil {
-					t.Fatal(err)
-				}
-			}
 			if kind != "new" {
-				if err := os.MkdirAll(filepath.Dir(destination), 0700); err != nil {
+				if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.WriteFile(destination, []byte(data), 0600); err != nil {
+				if err := os.WriteFile(path, []byte(data), 0600); err != nil {
 					t.Fatal(err)
 				}
 			}

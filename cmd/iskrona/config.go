@@ -75,13 +75,6 @@ func ConfigPath() (string, error) {
 	}
 	return filepath.Join(d, "iskrona", "config.toml"), nil
 }
-func legacyConfigPath() (string, error) {
-	d, e := os.UserConfigDir()
-	if e != nil {
-		return "", e
-	}
-	return filepath.Join(d, "tenal", "config.toml"), nil
-}
 func DefaultMarketlogsPath() (string, error) {
 	h, e := os.UserHomeDir()
 	if e != nil {
@@ -131,13 +124,6 @@ func LoadConfig(path string) (Config, error) {
 
 func loadConfig(path string) (Config, bool, error) {
 	data, e := os.ReadFile(path)
-	if errors.Is(e, os.ErrNotExist) {
-		if oldPath, oldErr := legacyConfigPath(); oldErr == nil && oldPath != path {
-			if oldData, readErr := os.ReadFile(oldPath); readErr == nil {
-				data, e = oldData, nil
-			}
-		}
-	}
 	if e == nil {
 		c, legacy, err := decodeConfig(data)
 		if err != nil {

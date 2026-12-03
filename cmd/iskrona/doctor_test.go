@@ -107,35 +107,54 @@ func TestDoctorConfigDecodeAdvice(t *testing.T) {
 	}
 }
 
-func TestDoctorMissingAndLegacyConfig(t *testing.T) {
-	for _, legacy := range []bool{false, true} {
-		t.Run(strconv.FormatBool(legacy), func(t *testing.T) {
+func TestDoctorMissingAndFlatConfigReadOnly(t *testing.T) {
+	for _, tc := range []struct {
+		name, warning string
+	}{
+		{"missing", "is missing; using in-memory defaults"},
+		{"flat", "current iskrona config format. No migration performed."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			doctorEnvironment(t)
-			path, _ := ConfigPath()
-			folder, _ := DefaultMarketlogsPath()
-			os.MkdirAll(folder, 0700)
-			var oldPath, config string
-			if legacy {
-				oldPath, _ = legacyConfigPath()
-				os.MkdirAll(filepath.Dir(oldPath), 0700)
+			path, err := ConfigPath()
+			if err != nil {
+				t.Fatal(err)
+			}
+			folder, err := DefaultMarketlogsPath()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var config string
+			if tc.name == "flat" {
+				folder = t.TempDir()
+				if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+					t.Fatal(err)
+				}
 				config = "marketlogs = " + strconv.Quote(folder)
-				os.WriteFile(oldPath, []byte(config), 0600)
+				if err := os.WriteFile(path, []byte(config), 0600); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := os.MkdirAll(folder, 0700); err != nil {
+				t.Fatal(err)
 			}
 			var out strings.Builder
 			if !runDoctor(&out, path, func() error { return errors.New("unavailable") }) {
 				t.Fatal(out.String())
 			}
-			if !strings.Contains(out.String(), "WARN config") || !strings.Contains(out.String(), "WARN clipboard") {
-				t.Fatal(out.String())
-			}
-			if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
-				t.Fatal("config created", err)
-			}
-			if legacy {
-				got, _ := os.ReadFile(oldPath)
-				if string(got) != config {
-					t.Fatal("legacy rewritten")
+			for _, want := range []string{"WARN config:", path, tc.warning, "WARN clipboard:"} {
+				if !strings.Contains(out.String(), want) {
+					t.Fatalf("missing %q in %s", want, out.String())
 				}
+			}
+			got, err := os.ReadFile(path)
+			if config == "" && !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("missing config should stay absent: %v", err)
+			}
+			if config != "" && (err != nil || string(got) != config) {
+				t.Fatalf("flat config changed: %q, %v", got, err)
+			}
+			if _, err := os.Stat(path + ".lock"); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("doctor created lock: %v", err)
 			}
 		})
 	}
