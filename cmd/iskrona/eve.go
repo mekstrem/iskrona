@@ -334,11 +334,11 @@ func (c *eveClient) authorize(ctx context.Context) (eveToken, eveCharacter, erro
 	}
 	h := sha256.Sum256([]byte(verifier))
 	challenge := base64.RawURLEncoding.EncodeToString(h[:])
-	server, callback, err := startCallbackServer(state)
+	stopCallback, callback, err := startCallbackServer(state)
 	if err != nil {
 		return eveToken{}, eveCharacter{}, fmt.Errorf("start local callback at %s: %w", eveCallbackURL, err)
 	}
-	defer server.Close()
+	defer stopCallback()
 	u, _ := url.Parse(eveSSOAuthorize)
 	q := u.Query()
 	q.Set("response_type", "code")
@@ -423,7 +423,7 @@ type callbackResult struct {
 	err  error
 }
 
-func startCallbackServer(expectedState string) (*http.Server, <-chan callbackResult, error) {
+func startCallbackServer(expectedState string) (func() error, <-chan callbackResult, error) {
 	result := make(chan callbackResult, 1)
 	mux := http.NewServeMux()
 	server := &http.Server{Addr: "localhost:8765", Handler: mux}
@@ -450,8 +450,17 @@ func startCallbackServer(expectedState string) (*http.Server, <-chan callbackRes
 	if err != nil {
 		return nil, nil, err
 	}
-	go server.Serve(ln)
-	return server, result, nil
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		server.Serve(ln)
+	}()
+	return func() error {
+		err := server.Close()
+		// Serve closes the listener even if Close ran before it was registered.
+		<-done
+		return err
+	}, result, nil
 }
 
 func (c *eveClient) skills(ctx context.Context, id int64, token string) (eveSkills, error) {
