@@ -125,6 +125,7 @@ func TestDoctorMissingAndFlatConfigReadOnly(t *testing.T) {
 				t.Fatal(err)
 			}
 			var config string
+			var oldPath, oldConfig string
 			if tc.name == "flat" {
 				folder = t.TempDir()
 				if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
@@ -134,8 +135,18 @@ func TestDoctorMissingAndFlatConfigReadOnly(t *testing.T) {
 				if err := os.WriteFile(path, []byte(config), 0600); err != nil {
 					t.Fatal(err)
 				}
-			} else if err := os.MkdirAll(folder, 0700); err != nil {
-				t.Fatal(err)
+			} else {
+				if err := os.MkdirAll(folder, 0700); err != nil {
+					t.Fatal(err)
+				}
+				oldPath = filepath.Join(filepath.Dir(filepath.Dir(path)), "tenal", "config.toml")
+				oldConfig = "marketlogs = " + strconv.Quote(folder)
+				if err := os.MkdirAll(filepath.Dir(oldPath), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(oldPath, []byte(oldConfig), 0600); err != nil {
+					t.Fatal(err)
+				}
 			}
 			var out strings.Builder
 			if !runDoctor(&out, path, func() error { return errors.New("unavailable") }) {
@@ -155,6 +166,11 @@ func TestDoctorMissingAndFlatConfigReadOnly(t *testing.T) {
 			}
 			if _, err := os.Stat(path + ".lock"); !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("doctor created lock: %v", err)
+			}
+			if oldPath != "" {
+				if got, err := os.ReadFile(oldPath); err != nil || string(got) != oldConfig {
+					t.Fatalf("old config changed: %q, %v", got, err)
+				}
 			}
 		})
 	}
