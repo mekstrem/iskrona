@@ -166,6 +166,25 @@ func TestDepthPriceIgnoresOutlierOrders(t *testing.T) {
 	}
 }
 
+func TestAnalyzeMarketBuyDepthCutoff(t *testing.T) {
+	for _, tc := range []struct {
+		best, other, price, volume int64
+	}{
+		{414, 41, 415, 1},
+		{410, 41, 42, 100_001},
+		{414, 42, 43, 100_001},
+	} {
+		got := AnalyzeMarket([]Order{
+			{PriceCents: tc.best, Bid: true, Volume: 1},
+			{PriceCents: tc.other, Bid: true, Volume: 100_000},
+		}, 0)
+		if !got.HasBuyDepth || got.BuyDepthCents != tc.price || got.BuyDepthVolume != tc.volume {
+			t.Errorf("buy depth for bids at %d and %d cents = %d cents, volume %d (available: %t); want %d cents, volume %d",
+				tc.best, tc.other, got.BuyDepthCents, got.BuyDepthVolume, got.HasBuyDepth, tc.price, tc.volume)
+		}
+	}
+}
+
 func TestDepthPriceVolumeOverflow(t *testing.T) {
 	orders := []Order{{PriceCents: 100, Volume: math.MaxInt64}, {PriceCents: 100, Volume: 1}}
 	if cents, volume, ok := DepthPrice(orders[:1], 0, false); cents != 100 || volume != math.MaxInt64 || !ok {
