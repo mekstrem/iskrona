@@ -588,6 +588,39 @@ func TestMarketRelayDepthCopy(t *testing.T) {
 	}
 }
 
+func TestMarketRelayBuyDepthCutoffFromExport(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "Tritanium.txt")
+	if err := os.WriteFile(path, []byte("price,bid,jumps,volRemaining\n4.14,True,0,1\n0.41,True,0,100000\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c := relayTestConfig()
+	c.Display.CopyMode, c.Display.CopyPrice = "buy", "depth"
+	events := make(chan tea.Msg, 2)
+	runtime := newMarketRelayRuntime(c)
+	m := newMarketRelayModelWithRuntime(runtime, func(int) error { return nil }, true, events)
+	m.width, m.height = 100, 24
+	var copied int64
+	m.copyPrice = func(value int64) error { copied = value; return nil }
+	if err := marketRelayFileHandler(context.Background(), runtime, true, events)(path); err != nil {
+		t.Fatal(err)
+	}
+	<-events // processing
+	updated, _ := m.Update(<-events)
+	m = updated.(marketRelayModel)
+	if copied != 415 || m.status != "5% buy price copied automatically" {
+		t.Errorf("auto-copy = %d cents, status %q; want 415 cents with automatic buy depth status", copied, m.status)
+	}
+	want := fmt.Sprintf("\n  %-32s%s\n  %-32s%s\n", "5% DEPTH  [Y]", "5% DEPTH  [B]", "unavailable", "4.15 ISK · 1 units")
+	if view := m.View(); !strings.Contains(view, want) {
+		t.Errorf("buy depth row missing; want %q:\n%s", want, view)
+	}
+	copied = 0
+	m, _ = relayKey(m, "B")
+	if copied != 415 || m.status != "5% buy price copied" {
+		t.Errorf("B copied %d cents, status %q; want 415 cents with buy depth status", copied, m.status)
+	}
+}
+
 func TestMarketRelayDepthLayout(t *testing.T) {
 	for _, tc := range []struct {
 		name                  string
