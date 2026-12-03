@@ -747,9 +747,15 @@ func (m marketRelayModel) dashboard(styles marketRelayStyles, width int, roomy b
 	}
 	s := m.snapshot
 	hasDepth := s.hasSellDepth || s.hasBuyDepth
+	renderMargin := func(value float64) string {
+		if math.IsInf(value, -1) {
+			return "unavailable"
+		}
+		return styles.margin(value).Render(fmt.Sprintf("%.2f%%", value))
+	}
 	margin := "unavailable"
 	if s.hasBuy && s.hasSell {
-		margin = styles.margin(s.margin).Render(fmt.Sprintf("%.2f%%", s.margin))
+		margin = renderMargin(s.margin)
 	}
 	lines := []string{styles.muted.Render("CURRENT EXPORT"), styles.item.Render(relayClip(s.item, width))}
 	if !m.showRecent || roomy {
@@ -803,7 +809,7 @@ func (m marketRelayModel) dashboard(styles marketRelayStyles, width int, roomy b
 		buyValue := depthValue(s.buyDepthCents, s.buyDepthVolume, s.hasBuyDepth)
 		depthMargin := ""
 		if s.hasBuyDepth && s.hasSellDepth {
-			depthMargin = styles.margin(s.depthMargin).Render(fmt.Sprintf("%.2f%%", s.depthMargin))
+			depthMargin = renderMargin(s.depthMargin)
 		}
 		if roomy && depthMargin != "" {
 			buyLabel = column.Render(buyLabel) + styles.heading.Render("5% MARGIN")

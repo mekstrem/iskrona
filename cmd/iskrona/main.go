@@ -172,12 +172,12 @@ func profitExample(buyCents, sellCents, units int64, buyBroker, broker, tax floa
 	}
 	buyValue, sellValue := buyCents*units, sellCents*units
 	costFloat := math.Round(buyOrderCost(float64(buyValue), buyBroker, location))
-	revenueFloat := math.Round(float64(sellValue) * (1 - broker - tax))
-	if math.IsNaN(costFloat) || math.IsNaN(revenueFloat) || costFloat < 0 || revenueFloat < 0 || costFloat >= 0x1p63 || revenueFloat >= 0x1p63 {
+	revenueFloat := math.Round(sellOrderProceeds(float64(sellValue), broker, tax))
+	if math.IsNaN(costFloat) || math.IsNaN(revenueFloat) || costFloat < 0 || costFloat >= 0x1p63 || revenueFloat <= -0x1p63 || revenueFloat >= 0x1p63 {
 		return 0, 0, 0, false
 	}
 	cost, revenue = int64(costFloat), int64(revenueFloat)
-	if cost < buyValue || revenue > sellValue {
+	if cost < buyValue || revenue > sellValue || revenue < math.MinInt64+cost || revenue < sellValue-math.MaxInt64 {
 		return 0, 0, 0, false
 	}
 	return cost, revenue, revenue - cost, true

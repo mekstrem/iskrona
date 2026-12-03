@@ -18,9 +18,9 @@ func TestMarketRelayDetailsCostBreakdown(t *testing.T) {
 		units                  int64
 		values                 []int64
 	}{
-		{"profit", 10_000, 20_000, .005, .02, .01, 1, []int64{10_000, 50, 10_050, 20_000, 600, 19_400, 9_350}},
-		{"loss", 10_000, 10_000, .02, .02, .01, 2, []int64{20_000, 400, 20_400, 20_000, 600, 19_400, -1_000}},
-		{"no fees", 10_000, 20_000, 0, 0, 0, 3, []int64{30_000, 0, 30_000, 60_000, 0, 60_000, 30_000}},
+		{"minimum fees", 10_000, 20_000, .03, .03, .075, 1, []int64{10_000, 10_000, 20_000, 20_000, 11_500, 8_500, -11_500}},
+		{"negative proceeds", 10_000, 5_000, .03, .03, .075, 1, []int64{10_000, 10_000, 20_000, 5_000, 10_375, -5_375, -25_375}},
+		{"zero rates", 10_000, 20_000, 0, 0, 0, 3, []int64{30_000, 10_000, 40_000, 60_000, 10_000, 50_000, 10_000}},
 		{"large quantity", 10_000, 20_000, .005, .02, .01, 10_000, []int64{100_000_000, 500_000, 100_500_000, 200_000_000, 6_000_000, 194_000_000, 93_500_000}},
 		{"rounded fees", 200_000_001, 300_000_001, .02, .02, .01, 1, []int64{200_000_001, 4_000_000, 204_000_001, 300_000_001, 9_000_000, 291_000_001, 87_000_000}},
 	} {
@@ -74,9 +74,9 @@ func TestDetailsStructureSurchargeNotice(t *testing.T) {
 func TestMarketRelayDetailsOneUnitAtCompactSize(t *testing.T) {
 	m := newMarketRelayModel(relayTestConfig(), false, make(chan tea.Msg))
 	m.width, m.height, m.showDetails = 80, 18, true
-	m.snapshot = &marketRelaySnapshot{hasBuy: true, hasSell: true, buyCents: 10_000, sellCents: 20_000, buyBroker: .005, broker: .02, tax: .01}
+	m.snapshot = &marketRelaySnapshot{hasBuy: true, hasSell: true, buyCents: 10_000, sellCents: 20_000, buyBroker: .03, broker: .03, tax: .075}
 	view := m.View()
-	for _, want := range []string{"TRADE COSTS · ISK Quantity: [1]  type to change", "Purchase value           100.00", "Net profit after fees    93.50 ISK"} {
+	for _, want := range []string{"TRADE COSTS · ISK Quantity: [1]  type to change", "Purchase value           100.00", "Net profit after fees    -115.00 ISK"} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("compact details missing %q:\n%s", want, view)
 		}
@@ -90,15 +90,17 @@ func TestMarketRelayDetailsStructureCostsAndNoticeFit(t *testing.T) {
 			m.width, m.height = size[0], size[1]
 			m.snapshot = &marketRelaySnapshot{hasBuy: true, hasSell: true, buyCents: 10_000, sellCents: 30_000, buyBroker: rate, broker: .02, tax: .01, buyLocation: "structure"}
 			for _, step := range []struct {
-				key         string
-				units, cost int64
-			}{{"i", 1, 20_050}, {"+", 2, 30_100}, {"10000", 10_000, 100_510_000}} {
+				key                   string
+				units, cost, sellFees int64
+			}{{"i", 1, 20_050, 10_300}, {"+", 2, 30_100, 10_600}, {"10000", 10_000, 100_510_000, 9_000_000}} {
 				if rate == .02 && step.units == 10_000 {
 					step.cost = 102_000_000
 				}
 				m, _ = relayKey(m, step.key)
 				view := m.View()
-				values := []int64{10_000 * step.units, step.cost - 10_000*step.units, step.cost, 30_000 * step.units, 900 * step.units, 29_100 * step.units, 29_100*step.units - step.cost}
+				sale := 30_000 * step.units
+				proceeds := sale - step.sellFees
+				values := []int64{10_000 * step.units, step.cost - 10_000*step.units, step.cost, sale, step.sellFees, proceeds, proceeds - step.cost}
 				for i, label := range []string{"Purchase value", "Buy broker fee", "Total buy cost", "Sale value", "Sell broker + sales tax", "Net proceeds", "Net profit after fees"} {
 					want := fmt.Sprintf("%-24s %s", label, FormatDisplayCents(values[i]))
 					if i == 6 {
@@ -178,11 +180,12 @@ func TestMarketRelayDetailsQuantityKeys(t *testing.T) {
 					t.Fatalf("%q changed distance or failed quantity %d: %#v, saves=%d, copies=%d", step.key, step.units, m, saves, copies)
 				}
 				view := m.View()
+				cost, sellFees := 10_000*step.units+10_000, 10_000+200*step.units
 				for _, row := range []string{
 					fmt.Sprintf("Quantity: [%d]  type to change", step.units),
-					fmt.Sprintf("%-24s %s", "Total buy cost", FormatDisplayCents(10_050*step.units)),
-					fmt.Sprintf("%-24s %s", "Sell broker + sales tax", FormatDisplayCents(600*step.units)),
-					fmt.Sprintf("%-24s %s ISK", "Net profit after fees", FormatDisplayCents(9_350*step.units)),
+					fmt.Sprintf("%-24s %s", "Total buy cost", FormatDisplayCents(cost)),
+					fmt.Sprintf("%-24s %s", "Sell broker + sales tax", FormatDisplayCents(sellFees)),
+					fmt.Sprintf("%-24s %s ISK", "Net profit after fees", FormatDisplayCents(20_000*step.units-sellFees-cost)),
 				} {
 					if !strings.Contains(view, row) {
 						t.Fatalf("quantity %d missing %q:\n%s", step.units, row, view)
@@ -463,6 +466,7 @@ func TestProfitExamplesRejectOverflow(t *testing.T) {
 		{1, math.MaxInt64, 2, 0, 0, 0},
 		{math.MaxInt64, 1, 1, 0, 0, 0},
 		{math.MaxInt64 / 2, 1, 1, 2, 0, 0},
+		{math.MaxInt64 - 12_000, 1, 1, 0, 0, 0},
 		{1, 1, 1, math.NaN(), 0, 0},
 	} {
 		if _, _, _, ok := profitExample(tc.buy, tc.sell, tc.units, tc.buyBroker, tc.broker, tc.tax, "npc"); ok {
@@ -478,7 +482,7 @@ func TestProfitExamplesRejectOverflow(t *testing.T) {
 	for _, width := range []int{80, 120} {
 		m := newMarketRelayModel(relayTestConfig(), true, make(chan tea.Msg))
 		m.width = width
-		m.snapshot = &marketRelaySnapshot{hasBuy: true, hasSell: true, buyCents: 1, sellCents: math.MaxInt64}
+		m.snapshot = &marketRelaySnapshot{hasBuy: true, hasSell: true, buyCents: math.MaxInt64, sellCents: math.MaxInt64}
 		if table := m.profitTable(newMarketRelayStyles(false, "default")); strings.Count(table, "exceeds the supported amount") != 3 {
 			t.Fatalf("width %d: overflowed profit table:\n%s", width, table)
 		}
@@ -497,21 +501,22 @@ func TestProfitTableIncludesOneUnit(t *testing.T) {
 	}
 	for _, width := range []int{100, 120} {
 		for _, tc := range []struct {
-			buy    int64
-			values [2][7]int64
+			buy                    int64
+			buyBroker, broker, tax float64
+			values                 [2][7]int64
 		}{
-			{10_000, [2][7]int64{
-				{10_000, 50, 10_050, 20_000, 600, 19_400, 9_350},
-				{20_000, 100, 20_100, 40_000, 1_200, 38_800, 18_700},
+			{10_000, .03, .03, .075, [2][7]int64{
+				{10_000, 10_000, 20_000, 20_000, 11_500, 8_500, -11_500},
+				{20_000, 10_000, 30_000, 40_000, 13_000, 27_000, -3_000},
 			}},
-			{200_000_000, [2][7]int64{
+			{200_000_000, .005, .02, .01, [2][7]int64{
 				{200_000_000, 1_000_000, 201_000_000, 400_000_000, 12_000_000, 388_000_000, 187_000_000},
 				{400_000_000, 2_000_000, 402_000_000, 800_000_000, 24_000_000, 776_000_000, 374_000_000},
 			}},
 		} {
 			m := newMarketRelayModel(relayTestConfig(), true, make(chan tea.Msg))
 			m.width, m.height = width, 30
-			m.snapshot = &marketRelaySnapshot{hasBuy: true, hasSell: true, buyCents: tc.buy, sellCents: tc.buy * 2, buyBroker: .005, broker: .02, tax: .01}
+			m.snapshot = &marketRelaySnapshot{hasBuy: true, hasSell: true, buyCents: tc.buy, sellCents: tc.buy * 2, buyBroker: tc.buyBroker, broker: tc.broker, tax: tc.tax}
 			one := tc.values[0]
 			want := fmt.Sprintf("%-12s  %-18s  %-18s  %s ISK", "1", FormatDisplayCents(one[2]), FormatDisplayCents(one[5]), FormatDisplayCents(one[6]))
 			if width < 110 {

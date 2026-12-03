@@ -303,32 +303,40 @@ func tickForRaise(p int64) int64 {
 	return t
 }
 
-func buyOrderCost(value float64, buyBroker float64, location string) float64 {
-	if location == "structure" {
-		return value + math.Max(10000, value*math.Max(0, buyBroker-.005)) + value*.005
-	}
-	return value * (1 + buyBroker)
+func orderBrokerFee(value, rate float64) float64 {
+	return math.Max(10_000, value*rate)
 }
 
-// CalculateMargin estimates percentage margin for a single-unit order.
+func buyOrderCost(value float64, buyBroker float64, location string) float64 {
+	if location == "structure" {
+		return value + orderBrokerFee(value, math.Max(0, buyBroker-.005)) + value*.005
+	}
+	return value + orderBrokerFee(value, buyBroker)
+}
+
+func sellOrderProceeds(value, broker, tax float64) float64 {
+	return value - orderBrokerFee(value, broker) - value*tax
+}
+
+// CalculateMargin estimates percentage margin for a single-unit order, or -Inf if proceeds are nonpositive.
 func CalculateMargin(buyCents, sellCents int64, buyBroker, brokerFee, salesTax float64, location string) float64 {
 	if buyCents <= 0 || sellCents <= 0 {
 		return 0
 	}
-	return 100 * (1 - buyOrderCost(float64(buyCents), buyBroker, location)/(float64(sellCents)*(1-brokerFee-salesTax)))
+	proceeds := math.Round(sellOrderProceeds(float64(sellCents), brokerFee, salesTax))
+	if proceeds <= 0 {
+		return math.Inf(-1)
+	}
+	cost := math.Round(buyOrderCost(float64(buyCents), buyBroker, location))
+	return 100 * (1 - cost/proceeds)
 }
 
 // FormatCents formats an integer ISK amount with exactly two decimal places.
 func FormatCents(cents int64) string {
-	neg := cents < 0
-	if neg {
-		cents = -cents
+	if cents < 0 {
+		return fmt.Sprintf("-%d.%02d", -(cents / 100), -(cents % 100))
 	}
-	s := fmt.Sprintf("%d.%02d", cents/100, cents%100)
-	if neg {
-		return "-" + s
-	}
-	return s
+	return fmt.Sprintf("%d.%02d", cents/100, cents%100)
 }
 
 // FormatDisplayCents adds readable thousands separators for terminal output.

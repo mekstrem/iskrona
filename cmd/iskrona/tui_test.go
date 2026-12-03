@@ -588,6 +588,35 @@ func TestMarketRelayDepthCopy(t *testing.T) {
 	}
 }
 
+func TestMarketRelayMarginsApplyBrokerFloors(t *testing.T) {
+	c := relayTestConfig()
+	c.Fees.BuyBroker, c.Fees.Broker, c.Fees.SalesTax = .03, .03, .075
+	m := newMarketRelayModel(c, true, make(chan tea.Msg))
+	m.width, m.height = 80, 30
+	orders := []Order{
+		{PriceCents: 9_999, Volume: 1, Bid: true},
+		{PriceCents: 7_999, Volume: 999_999, Bid: true},
+		{PriceCents: 20_010, Volume: 1},
+		{PriceCents: 30_010, Volume: 999_999},
+	}
+	m.snapshot = marketRelaySnapshotForOrders("Tritanium", orders, c)
+	for _, want := range []string{"NET MARGIN  -135.29%", "5% MARGIN  -1.41%"} {
+		if view := m.View(); !strings.Contains(view, want) {
+			t.Fatalf("dashboard missing %q:\n%s", want, view)
+		}
+	}
+	orders[2].PriceCents, orders[3].PriceCents = 5_001, 9_001
+	m.snapshot = marketRelaySnapshotForOrders("Tritanium", orders, c)
+	for _, want := range []string{"NET MARGIN  unavailable", "5% MARGIN  unavailable"} {
+		if view := m.View(); !strings.Contains(view, want) {
+			t.Fatalf("dashboard missing %q:\n%s", want, view)
+		}
+	}
+	if table := m.profitTable(newMarketRelayStyles(false, "default")); !strings.Contains(table, "1  ·  -253.75 ISK") {
+		t.Fatalf("profit table missing one-unit loss:\n%s", table)
+	}
+}
+
 func TestMarketRelayDepthLayout(t *testing.T) {
 	for _, tc := range []struct {
 		name                  string
@@ -1023,7 +1052,7 @@ func TestMarketRelayProfitColorsPreserveLayoutAndNoColor(t *testing.T) {
 	previousProfile := lipgloss.ColorProfile()
 	lipgloss.SetColorProfile(termenv.TrueColor)
 	t.Cleanup(func() { lipgloss.SetColorProfile(previousProfile) })
-	for _, sell := range []int64{20_000, 10_000, 5_000} {
+	for _, sell := range []int64{40_000, 30_000, 5_000} {
 		for _, width := range []int{80, 120} {
 			m := newMarketRelayModel(relayTestConfig(), true, make(chan tea.Msg))
 			m.width, m.height = width, 30
