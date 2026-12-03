@@ -490,6 +490,8 @@ func (m marketRelayModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					} else {
 						msg.status, copied = fmt.Sprintf("%s copied automatically", label), true
 					}
+				} else {
+					m.toast = ""
 				}
 			}
 		}
