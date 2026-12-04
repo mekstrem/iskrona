@@ -234,9 +234,14 @@ func TestCalculateMargin(t *testing.T) {
 	if got < 51.04 || got > 51.05 {
 		t.Fatalf("margin %.4f", got)
 	}
-	got = CalculateMargin(10000, 20000, .005, .02, .01, "npc")
-	if got < 48.195 || got > 48.197 {
-		t.Fatalf("asymmetric fee margin %.4f", got)
+	got = CalculateMargin(10_000, 20_000, .03, .03, .075, "npc")
+	if math.Abs(got-(-115.0/85*100)) > 1e-9 {
+		t.Fatalf("minimum fee margin %.4f, want %.4f", got, -115.0/85*100)
+	}
+	for _, sell := range []int64{5_000, 10_000} {
+		if got := CalculateMargin(10_000, sell, .03, .03, 0, "npc"); !math.IsInf(got, -1) {
+			t.Errorf("margin for nonpositive proceeds at %d cents = %v, want unavailable", sell, got)
+		}
 	}
 }
 
@@ -267,6 +272,7 @@ func TestFormatDisplayCents(t *testing.T) {
 		{36980000, "369 800.00"},
 		{123456789, "1 234 567.89"},
 		{-123456, "-1 234.56"},
+		{math.MinInt64, "-92 233 720 368 547 758.08"},
 	} {
 		if got := FormatDisplayCents(tc.cents); got != tc.want {
 			t.Errorf("FormatDisplayCents(%d) = %q, want %q", tc.cents, got, tc.want)
@@ -281,9 +287,25 @@ func TestFormatDisplayUnits(t *testing.T) {
 }
 
 func TestProfitExampleScalesAndAppliesFees(t *testing.T) {
-	cost, revenue, profit, _ := profitExample(10000, 20000, 10, 0.005, 0.02, 0.01, "npc")
-	if cost != 100500 || revenue != 194000 || profit != 93500 {
-		t.Fatalf("profit example = %d/%d/%d, want 100500/194000/93500", cost, revenue, profit)
+	for _, tc := range []struct {
+		name                string
+		units, sell         int64
+		sellBroker, sellTax float64
+		cost, revenue, net  int64
+	}{
+		{"one unit at both floors", 1, 20_000, .03, .075, 20_000, 8_500, -11_500},
+		{"only buy floor", 20, 20_000, .03, .075, 210_000, 358_000, 148_000},
+		{"only sell floor", 40, 20_000, .01, .075, 412_000, 730_000, 318_000},
+		{"both fees above the floor", 50, 20_000, .03, .075, 515_000, 895_000, 380_000},
+		{"zero proceeds", 1, 10_000, .03, 0, 20_000, 0, -20_000},
+		{"negative proceeds", 1, 5_000, .03, .075, 20_000, -5_375, -25_375},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cost, revenue, profit, ok := profitExample(10_000, tc.sell, tc.units, .03, tc.sellBroker, tc.sellTax, "npc")
+			if !ok || cost != tc.cost || revenue != tc.revenue || profit != tc.net {
+				t.Fatalf("profit example = %d/%d/%d, ok = %v; want %d/%d/%d", cost, revenue, profit, ok, tc.cost, tc.revenue, tc.net)
+			}
+		})
 	}
 }
 
@@ -300,7 +322,8 @@ func TestBuyOrderFees(t *testing.T) {
 		{"minimum once per order", "structure", 10000, 10, 110500, .005},
 		{"structure percentage above minimum", "structure", 1000000, 1, 1020000, .02},
 		{"structure percentage below minimum", "structure", 10000, 1, 20050, .02},
-		{"npc percentage", "npc", 10000, 1, 10200, .02},
+		{"npc below minimum", "npc", 10000, 1, 20000, .02},
+		{"legacy below minimum", "", 10000, 1, 20000, .02},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cost, _, _, ok := profitExample(tc.price, tc.price*3, tc.units, tc.rate, 0, 0, tc.location)
@@ -309,7 +332,7 @@ func TestBuyOrderFees(t *testing.T) {
 			}
 		})
 	}
-	if got := CalculateMargin(10000, 30000, .005, 0, 0, "structure"); got < 33.16 || got > 33.17 {
+	if got := CalculateMargin(10000, 30000, .005, 0, 0, "structure"); math.Abs(got-(-.25)) > 1e-9 {
 		t.Fatalf("single-unit structure margin = %v", got)
 	}
 }
