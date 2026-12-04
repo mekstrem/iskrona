@@ -222,10 +222,7 @@ func TestLoadConfigRejectsUnknownKeys(t *testing.T) {
 }
 
 func TestLoadConfigCreatesDefaultsForMissingFile(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("APPDATA", dir)
-	t.Setenv("XDG_CONFIG_HOME", dir)
-	path := filepath.Join(dir, "nested", "config.toml")
+	path := useIsolatedUserConfigDir(t)
 	got, err := LoadConfig(path)
 	if err != nil {
 		t.Fatal(err)
@@ -294,6 +291,37 @@ func TestLoadConfigMigratesLegacyFlatFile(t *testing.T) {
 	}
 	if !strings.Contains(string(data), "[market]") || !strings.Contains(string(data), "max_jumps = 4") {
 		t.Fatalf("config was not rewritten in the new schema: %s", data)
+	}
+}
+
+func TestLoadConfigIgnoresTenalConfig(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	path := useIsolatedUserConfigDir(t)
+	oldPath := filepath.Join(filepath.Dir(filepath.Dir(path)), "tenal", "config.toml")
+	const old = "jumps = 4\n"
+	if err := os.MkdirAll(filepath.Dir(oldPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(oldPath, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	want := DefaultConfig()
+	want.Fees.Setup = "pending"
+	if got, err := LoadConfig(""); err != nil || got != want {
+		t.Fatalf("LoadConfig = %#v, %v; want %#v", got, err, want)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, flat, err := decodeConfig(data); err != nil || flat || got != want {
+		t.Fatalf("saved config = %#v (flat=%t), %v; want %#v", got, flat, err, want)
+	}
+	if data, err := os.ReadFile(oldPath); err != nil || string(data) != old {
+		t.Fatalf("old config changed: %q, %v", data, err)
 	}
 }
 

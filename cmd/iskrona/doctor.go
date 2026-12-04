@@ -37,15 +37,6 @@ func runDoctor(out io.Writer, path string, initClipboard func() error) bool {
 	}
 	c := DefaultConfig()
 	data, err := os.ReadFile(path)
-	legacyPath := false
-	if errors.Is(err, os.ErrNotExist) {
-		old, oldErr := legacyConfigPath()
-		if oldErr == nil && old != path {
-			if oldData, readErr := os.ReadFile(old); !errors.Is(readErr, os.ErrNotExist) {
-				path, data, err, legacyPath = old, oldData, readErr, true
-			}
-		}
-	}
 	configOK := true
 	if errors.Is(err, os.ErrNotExist) {
 		report("WARN", "config", fmt.Sprintf("%s is missing; using in-memory defaults. Create settings there to persist your market folder.", path))
@@ -67,8 +58,8 @@ func runDoctor(out io.Writer, path string, initClipboard func() error) bool {
 			}
 			report("FAIL", "config", fmt.Sprintf("%s: %v; %s", path, err, advice))
 			configOK = false
-		} else if legacy || legacyPath {
-			report("WARN", "config", fmt.Sprintf("legacy settings at %s; move settings to the current iskrona config format/location. No migration performed.", path))
+		} else if legacy {
+			report("WARN", "config", fmt.Sprintf("legacy settings at %s; update settings to the current iskrona config format. No migration performed.", path))
 		} else {
 			report("PASS", "config", path)
 		}

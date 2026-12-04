@@ -188,10 +188,14 @@ func DepthPrice(orders []Order, maxJumps int, bid bool) (cents, volume int64, ok
 			best = o.PriceCents
 		}
 	}
+	minBuy := best / 10
+	if best%10 != 0 {
+		minBuy++
+	}
 	keep := eligible[:0]
 	for _, o := range eligible {
 		if bid {
-			if o.PriceCents < best/10 {
+			if o.PriceCents < minBuy {
 				continue
 			}
 		} else if best <= math.MaxInt64/10 && o.PriceCents > best*10 {
