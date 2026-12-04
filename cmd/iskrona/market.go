@@ -38,12 +38,38 @@ type MarketSummary struct {
 	HasSellDepth    bool
 }
 
+type marketCSVReadError struct{ error }
+
+func (e *marketCSVReadError) Unwrap() error { return e.error }
+
+type marketCSVSource struct {
+	io.Reader
+	err error
+}
+
+func (r *marketCSVSource) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	if r.err == nil && err != nil && !errors.Is(err, io.EOF) {
+		r.err = err
+	}
+	return n, err
+}
+
 // ParseMarketCSV parses an EVE market export. Columns are located by header
 // name, so additional columns and changes in column order are harmless.
 func ParseMarketCSV(r io.Reader) ([]Order, error) {
-	cr := csv.NewReader(r)
+	source := &marketCSVSource{Reader: r}
+	cr := csv.NewReader(source)
 	cr.FieldsPerRecord = -1 // EVE exports have a trailing empty column.
-	header, err := cr.Read()
+	read := func() ([]string, error) {
+		record, err := cr.Read()
+		// CSV parsing can mask a read failure or leave it buffered.
+		if source.err != nil {
+			return nil, &marketCSVReadError{source.err}
+		}
+		return record, err
+	}
+	header, err := read()
 	if err != nil {
 		return nil, fmt.Errorf("read market export header: %w", err)
 	}
@@ -67,7 +93,7 @@ func ParseMarketCSV(r io.Reader) ([]Order, error) {
 	}
 	var orders []Order
 	for row := 2; ; row++ {
-		rec, err := cr.Read()
+		rec, err := read()
 		if errors.Is(err, io.EOF) {
 			break
 		}

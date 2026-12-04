@@ -248,13 +248,16 @@ func marketRelayFileProcessor(ctx context.Context, runtime *marketRelayRuntime, 
 		if err == nil && before != after {
 			err = errors.New("export changed while reading")
 		}
+		var readErr *marketCSVReadError
+		if err == nil && errors.As(parseErr, &readErr) {
+			err = parseErr
+		}
 		if err != nil {
 			sendMarketRelayEvent(ctx, events, marketRelayEvent{status: fmt.Sprintf("%s: %v; retrying", filepath.Base(path), err), isError: true})
-			return fmt.Errorf("%w: %v", errRetryFile, err)
+			return fmt.Errorf("%w: %w", errRetryFile, err)
 		}
-		err = parseErr
-		if err != nil {
-			sendMarketRelayEvent(ctx, events, marketRelayEvent{status: fmt.Sprintf("%s: %v", filepath.Base(path), err), isError: true})
+		if parseErr != nil {
+			sendMarketRelayEvent(ctx, events, marketRelayEvent{status: fmt.Sprintf("%s: %v", filepath.Base(path), parseErr), isError: true})
 			return errConsumedFile
 		}
 
