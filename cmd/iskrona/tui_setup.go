@@ -124,6 +124,9 @@ func (m feeSetupModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					if c.Fees.Setup != "pending" {
 						return errors.New("fee setup changed in another session; restart ISKrona")
 					}
+					if m.source == "eve" && (c.EVE != m.config.EVE || c.Fees.Broker != fees.Broker || c.Fees.SalesTax != fees.SalesTax) {
+						return errors.New("EVE fees changed. Press Esc and run EVE setup again.")
+					}
 					c.Fees = fees
 					return nil
 				}); err != nil {

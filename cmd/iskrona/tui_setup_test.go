@@ -222,11 +222,14 @@ func TestFeeSetupSSOChoicesAndFailures(t *testing.T) {
 			if station != "60003760" {
 				t.Fatalf("station = %q", station)
 			}
-			c := m.config
-			c.Display.Color = true
-			c.Fees.Broker, c.Fees.SalesTax = .012, .03375
-			c.EVE = EVEConfig{CharacterID: 42, StationID: jita44ID, StationName: jita44Name}
-			return c, nil
+			if err := updateConfig(m.path, func(c *Config) error {
+				c.Fees.Broker, c.Fees.SalesTax = .012, .03375
+				c.EVE = EVEConfig{CharacterID: 42, StationID: jita44ID, StationName: jita44Name}
+				return nil
+			}); err != nil {
+				return Config{}, err
+			}
+			return LoadConfig(m.path)
 		}
 		for _, key := range []string{"1", "60003760"} {
 			m, _ = feeSetupKey(m, key)
@@ -250,9 +253,16 @@ func TestFeeSetupSSOChoicesAndFailures(t *testing.T) {
 		} else if m.config.Fees.BuyBroker != .012 {
 			t.Fatal("NPC buy fee did not use derived broker rate")
 		}
+		if err := saveTheme(m.path, "gallente"); err != nil {
+			t.Fatal(err)
+		}
 		m, _ = feeSetupKey(m, "enter")
 		c, err := LoadConfig(m.path)
-		if err != nil || !m.completed || c.Fees.Setup != "eve" || c.Fees.Broker != .012 || c.Fees.SalesTax != .03375 {
+		want := FeeConfig{Setup: "eve", BuyLocation: "structure", BuyBroker: .015, Broker: .012, SalesTax: .03375}
+		if location == "2" {
+			want.BuyLocation, want.BuyBroker = "npc", .012
+		}
+		if err != nil || !m.completed || c.Fees != want || c.EVE != m.config.EVE || c.Display.Theme != "gallente" || !c.Display.Color {
 			t.Fatalf("SSO completion: %#v, %v, %s", c, err, m.message)
 		}
 	}
@@ -283,6 +293,59 @@ func TestFeeSetupSSOChoicesAndFailures(t *testing.T) {
 		if !m.completed {
 			t.Fatal("could not continue with estimates after failed SSO")
 		}
+	}
+}
+
+func TestFeeSetupRejectsStaleEVEReview(t *testing.T) {
+	changeStation := func(c *Config) { c.EVE.StationID++; c.EVE.StationName = "New station" }
+	changeBroker := func(c *Config) { c.Fees.Broker = .02 }
+	changeTax := func(c *Config) { c.Fees.SalesTax = .04 }
+	for _, tc := range []struct {
+		name   string
+		change func(*Config)
+	}{
+		{"station and rates", func(c *Config) { changeStation(c); changeBroker(c); changeTax(c) }},
+		{"character", func(c *Config) { c.EVE.CharacterID++; c.EVE.CharacterName = "New pilot" }},
+		{"station", changeStation},
+		{"broker", changeBroker},
+		{"tax", changeTax},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := feeSetupTestModel(t)
+			m.width, m.height = 80, 18
+			m.login = func(_ context.Context, _ string) (Config, error) {
+				if err := updateConfig(m.path, func(c *Config) error {
+					c.EVE = EVEConfig{CharacterID: 42, CharacterName: "Pilot", StationID: jita44ID, StationName: jita44Name}
+					c.Fees.Broker, c.Fees.SalesTax = .012, .03375
+					return nil
+				}); err != nil {
+					return Config{}, err
+				}
+				return LoadConfig(m.path)
+			}
+			m, _ = feeSetupKey(m, "1")
+			m, login := feeSetupKey(m, "enter")
+			next, _ := m.Update(login())
+			m, _ = feeSetupKey(next.(feeSetupModel), "2")
+			if m.step != "review" {
+				t.Fatalf("did not reach EVE review: %s (%s)", m.step, m.message)
+			}
+			if err := updateConfig(m.path, func(c *Config) error { tc.change(c); return nil }); err != nil {
+				t.Fatal(err)
+			}
+			before, err := os.ReadFile(m.path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			m, cmd := feeSetupKey(m, "enter")
+			if m.completed || cmd != nil || m.step != "review" || !strings.Contains(m.View(), "Press Esc and run EVE setup again.") {
+				t.Errorf("stale review did not show recovery instructions: completed=%v, step=%s, message=%q", m.completed, m.step, m.message)
+			}
+			after, err := os.ReadFile(m.path)
+			if err != nil || string(after) != string(before) {
+				t.Fatalf("stale review changed newer config: %v", err)
+			}
+		})
 	}
 }
 

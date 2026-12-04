@@ -180,11 +180,11 @@ func TestAuthorizeUsesLocalCallbackAndPKCE(t *testing.T) {
 }
 
 func TestCallbackRejectsMismatchedState(t *testing.T) {
-	server, result, err := startCallbackServer("expected")
+	stopCallback, result, err := startCallbackServer("expected")
 	if err != nil {
 		t.Skipf("localhost callback port unavailable: %v", err)
 	}
-	defer server.Close()
+	defer stopCallback()
 	resp, err := http.Get(eveCallbackURL + "?code=x&state=wrong")
 	if err != nil {
 		t.Fatal(err)
@@ -229,11 +229,11 @@ func TestCallbackReportsValidStateErrors(t *testing.T) {
 		{"", "EVE login callback has no authorization code"},
 	} {
 		t.Run(tc.message, func(t *testing.T) {
-			server, result, err := startCallbackServer("expected")
+			stopCallback, result, err := startCallbackServer("expected")
 			if err != nil {
 				t.Skipf("localhost callback port unavailable: %v", err)
 			}
-			defer server.Close()
+			defer stopCallback()
 			resp, err := http.Get(eveCallbackURL + "?state=expected&" + tc.query)
 			if err != nil {
 				t.Fatal(err)
@@ -252,6 +252,22 @@ func TestCallbackReportsValidStateErrors(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCallbackCleanupReleasesPort(t *testing.T) {
+	stopCallback, _, err := startCallbackServer("state")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stopCallback(); err != nil {
+		t.Fatal(err)
+	}
+
+	ln, err := net.Listen("tcp", "localhost:8765")
+	if err != nil {
+		t.Fatalf("rebind callback port immediately after cleanup: %v", err)
+	}
+	defer ln.Close()
 }
 
 func TestCallbackReportsPortInUse(t *testing.T) {
