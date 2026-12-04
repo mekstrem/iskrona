@@ -518,6 +518,50 @@ func TestMarketRelayAutoCopyUsesDistanceWhenResultIsHandled(t *testing.T) {
 	}
 }
 
+func TestMarketRelayAutoCopyClearsToastWhenRecommendationMissing(t *testing.T) {
+	for _, tc := range []struct {
+		price, label string
+		nextOrder    Order
+	}{
+		{"best", "Sell price", Order{PriceCents: 200, Volume: 20, Bid: true}},
+		{"depth", "5% sell price", Order{PriceCents: 300}},
+	} {
+		t.Run(tc.price, func(t *testing.T) {
+			c := relayTestConfig()
+			c.Display.CopyPrice = tc.price
+			m := newMarketRelayModel(c, true, make(chan tea.Msg))
+			var writes []int64
+			m.copyPrice = func(value int64) error {
+				writes = append(writes, value)
+				return nil
+			}
+			export := func(item string, order Order) marketRelayEvent {
+				orders := []Order{order}
+				return marketRelayEvent{
+					snapshot: marketRelaySnapshotForOrders(item, orders, c),
+					orders:   orders,
+					status:   "Market data updated",
+					autoCopy: true,
+				}
+			}
+
+			updated, _ := m.Update(export("Tritanium", Order{PriceCents: 400, Volume: 20}))
+			m = updated.(marketRelayModel)
+			wantToast := tc.label + " copied automatically"
+			if m.status != wantToast || m.toast != wantToast || !slices.Equal(writes, []int64{399}) {
+				t.Fatalf("first export: status = %q, toast = %q, writes = %v", m.status, m.toast, writes)
+			}
+
+			next := export("Pyerite", tc.nextOrder)
+			updated, _ = m.Update(next)
+			m = updated.(marketRelayModel)
+			if m.snapshot == nil || *m.snapshot != *next.snapshot || m.status != next.status || m.toast != "" || !slices.Equal(writes, []int64{399}) {
+				t.Fatalf("second export: snapshot = %#v, status = %q, toast = %q, writes = %v", m.snapshot, m.status, m.toast, writes)
+			}
+		})
+	}
+}
+
 func TestMarketRelayAutoCopyFailureKeepsRecommendation(t *testing.T) {
 	m := newMarketRelayModel(relayTestConfig(), true, make(chan tea.Msg))
 	var attempted int64
