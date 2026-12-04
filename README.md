@@ -40,6 +40,8 @@ longer available on my PATH.
 
 ![Market Relay dashboard showing best and 5% depth buy and sell prices, net and 5% margins, and profit examples.](screenshots/market-relay.png)
 
+![Trade cost details showing purchase cost, broker fees, sales tax, and net profit.](screenshots/trade-cost-details.png)
+
 ## Quick start
 
 1. Run `iskrona` in a terminal to open the Market Relay dashboard.
