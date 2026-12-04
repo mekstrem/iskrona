@@ -38,7 +38,7 @@ longer available on my PATH.
 
 </details>
 
-![Market Relay dashboard showing buy and sell prices, net margin, and profit examples.](screenshots/market-relay.png)
+![Market Relay dashboard showing best and 5% depth buy and sell prices, net and 5% margins, and profit examples.](screenshots/market-relay.png)
 
 ## Quick start
 
