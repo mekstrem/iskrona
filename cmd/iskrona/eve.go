@@ -200,12 +200,10 @@ func (c *eveClient) logout(out io.Writer) error {
 }
 
 type eveStation struct {
-	ID            int64
-	Name          string
-	OwnerID       int64 `json:"owner"`
-	RaceID        int64 `json:"race_id"`
-	CorporationID int64 `json:"corporation_id"`
-	FactionID     int64 `json:"faction_id"`
+	ID        int64
+	Name      string
+	OwnerID   int64 `json:"owner"`
+	FactionID int64 `json:"-"`
 }
 type eveCharacter struct {
 	ID   int64
@@ -247,7 +245,7 @@ func deriveFees(skills eveSkills, standings []eveStanding, station eveStation) (
 		if s.FromID == station.FactionID && s.FromType == "faction" {
 			faction = s.Standing
 		}
-		if s.FromID == station.CorporationID && (s.FromType == "npc_corp" || s.FromType == "corporation") {
+		if s.FromID == station.OwnerID && (s.FromType == "npc_corp" || s.FromType == "corporation") {
 			corporation = s.Standing
 		}
 	}
@@ -290,37 +288,20 @@ func (c *eveClient) resolveStation(ctx context.Context, value string) (eveStatio
 		return eveStation{}, fmt.Errorf("load station: %w", err)
 	}
 	station.ID = id
-	// ESI station responses identify their owner as `owner`. They expose the
-	// station race rather than an NPC-faction ID, so map the four empire races
-	// to their corresponding faction (Jita's race is Caldari).
-	if station.CorporationID == 0 {
-		station.CorporationID = station.OwnerID
-	}
-	if station.CorporationID == 0 {
+	if station.OwnerID == 0 {
 		return eveStation{}, errors.New("selected location is not a supported NPC station; set fees manually for player structures")
 	}
-	if station.FactionID == 0 {
-		station.FactionID = factionForRace(station.RaceID)
+	var owner struct {
+		FactionID int64 `json:"faction_id"`
 	}
-	if station.FactionID == 0 {
-		return eveStation{}, errors.New("selected station owner has no NPC faction; set fees manually for player structures")
+	if err := c.requestJSON(ctx, http.MethodGet, fmt.Sprintf("%s/corporations/%d/", eveAPIBase, station.OwnerID), nil, "", &owner); err != nil {
+		return eveStation{}, fmt.Errorf("load station owner corporation: %w", err)
 	}
+	if owner.FactionID == 0 {
+		return eveStation{}, errors.New("selected station owner has no NPC faction")
+	}
+	station.FactionID = owner.FactionID
 	return station, nil
-}
-
-func factionForRace(raceID int64) int64 {
-	switch raceID {
-	case 1: // Caldari
-		return 500001
-	case 2: // Minmatar
-		return 500002
-	case 4: // Amarr
-		return 500003
-	case 8: // Gallente
-		return 500004
-	default:
-		return 0
-	}
 }
 
 func (c *eveClient) authorize(ctx context.Context) (eveToken, eveCharacter, error) {
