@@ -3,9 +3,11 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -41,6 +43,10 @@ func feeSetupKey(m feeSetupModel, key string) (feeSetupModel, tea.Cmd) {
 		msg = tea.KeyMsg{Type: tea.KeyUp}
 	case "down":
 		msg = tea.KeyMsg{Type: tea.KeyDown}
+	case "tab":
+		msg = tea.KeyMsg{Type: tea.KeyTab}
+	case "shift+tab":
+		msg = tea.KeyMsg{Type: tea.KeyShiftTab}
 	case "backspace":
 		msg = tea.KeyMsg{Type: tea.KeyBackspace}
 	case " ":
@@ -220,22 +226,18 @@ func TestFeeSetupCancellationKeepsPendingConfig(t *testing.T) {
 func TestFeeSetupStationInput(t *testing.T) {
 	for _, tc := range []struct {
 		name, input, want string
-		paste             bool
+		paste, noMatches  bool
 	}{
-		{"typed full name", " " + jita44Name + " ", jita44Name, false},
-		{"typed alias", "Jita 4-4", "Jita 4-4", false},
-		{"typed station ID", "60003760", "60003760", false},
-		{"blank", " ", "", false},
-		{"pasted full name", " " + jita44Name + " ", jita44Name, true},
+		{"typed full name", " " + jita44Name + " ", jita44Name, false, false},
+		{"typed alias", "Jita 4-4", "Jita 4-4", false, false},
+		{"typed station ID", "60003760", "60003760", false, false},
+		{"blank", " ", "", false, true},
+		{"pasted full name", " " + jita44Name + " ", jita44Name, true, false},
+		{"literal name without a match", "Example IX - Moon 1 - Test Assembly Plant", "Example IX - Moon 1 - Test Assembly Plant", false, true},
+		{"station ID without a match", "98765432", "98765432", false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := feeSetupTestModel(t)
-			m.login = func(_ context.Context, station string) (Config, error) {
-				if station != tc.want {
-					t.Fatalf("login station = %q, want %q", station, tc.want)
-				}
-				return Config{}, nil
-			}
 			m, _ = feeSetupKey(m, "1")
 			if tc.paste {
 				next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(tc.input), Paste: true})
@@ -245,14 +247,161 @@ func TestFeeSetupStationInput(t *testing.T) {
 					m, _ = feeSetupKey(m, string(r))
 				}
 			}
-			m, cmd := feeSetupKey(m, "enter")
-			if m.step != "login" || cmd == nil {
-				t.Fatal("SSO did not start")
+			if tc.noMatches {
+				if len(m.stationMatches) != 0 || (tc.want != "" && !strings.Contains(m.View(), "exact name or ID")) {
+					t.Fatalf("expected no matches and manual entry help:\n%s", m.View())
+				}
+				for _, key := range []string{"up", "down", "tab"} {
+					m, _ = feeSetupKey(m, key)
+				}
 			}
-			defer m.cancel()
-			cmd()
+			assertFeeSetupStationSubmission(t, m, tc.want)
 		})
 	}
+}
+
+func assertFeeSetupStationSubmission(t *testing.T, m feeSetupModel, want string) {
+	t.Helper()
+	m.login = func(_ context.Context, station string) (Config, error) {
+		if station != want {
+			t.Fatalf("login station = %q, want %q", station, want)
+		}
+		return Config{}, nil
+	}
+	m, cmd := feeSetupKey(m, "enter")
+	if m.step != "login" || cmd == nil {
+		t.Fatal("SSO did not start")
+	}
+	defer m.cancel()
+	cmd()
+}
+
+func TestFeeSetupStationPicker(t *testing.T) {
+	m := feeSetupTestModel(t)
+	m.width, m.height = 80, 18
+	m, _ = feeSetupKey(m, "1")
+	m, _ = feeSetupKey(m, "Jita IV - Moon 4")
+	if view := m.View(); !strings.Contains(view, "\n    "+jita44Name) || strings.Contains(view, "\n  › ") {
+		t.Fatalf("first-run station search should suggest Jita 4-4 without selecting it:\n%s", view)
+	}
+
+	m, _ = feeSetupKey(m, "ctrl+u")
+	m, _ = feeSetupKey(m, "Jita")
+	view := m.View()
+	matches := searchNPCStations("Jita", feeSetupStationRows)
+	if len(matches) != feeSetupStationRows || lipgloss.Width(view) > 80 || lipgloss.Height(view) > 18 ||
+		!strings.Contains(view, "↑/↓ or Tab select · Enter use typed value") {
+		t.Fatalf("ranked matches or navigation do not fit:\n%s", view)
+	}
+	previous := strings.Index(view, "> Jita▏")
+	for _, match := range matches {
+		row := strings.Index(view, "\n    "+relayClip(match.Name, 74))
+		if previous == -1 || row <= previous {
+			t.Fatalf("matches not shown in ranked order below the input:\n%s", view)
+		}
+		previous = row
+	}
+	assertFeeSetupStationSubmission(t, m, "Jita")
+	for _, tc := range []struct {
+		key      string
+		selected int
+	}{
+		{"down", 0}, {"down", 1}, {"up", 0}, {"shift+tab", -1}, {"tab", 0}, {"up", -1}, {"tab", 0}, {"down", 1},
+	} {
+		next, cmd := feeSetupKey(m, tc.key)
+		m = next
+		view = m.View()
+		if cmd != nil || m.input != "Jita" {
+			t.Fatalf("%s changed the typed input or started login", tc.key)
+		}
+		if tc.selected == -1 {
+			if strings.Contains(view, "\n  › ") {
+				t.Fatalf("%s did not return to the typed input:\n%s", tc.key, view)
+			}
+		} else if !strings.Contains(view, "\n  › "+relayClip(matches[tc.selected].Name, 74)) ||
+			!strings.Contains(view, "Enter use selection") {
+			t.Fatalf("%s did not show the selected station:\n%s", tc.key, view)
+		}
+	}
+	assertFeeSetupStationSubmission(t, m, strconv.FormatInt(matches[1].ID, 10))
+}
+
+func TestFeeSetupStationPickerScrollsAllMatches(t *testing.T) {
+	m := feeSetupTestModel(t)
+	m.width, m.height = 80, 18
+	m, _ = feeSetupKey(m, "1")
+	m, _ = feeSetupKey(m, "Jita")
+	matches := searchNPCStations("Jita", len(npcStationCatalog))
+	if len(matches) < 5 {
+		t.Fatal("test needs more than four Jita matches")
+	}
+	assertWindow := func(m feeSetupModel, first, selected int) {
+		t.Helper()
+		matches := searchNPCStations(m.input, len(npcStationCatalog))
+		last := first + 3
+		lines := []string{"  > " + m.input + "▏"}
+		for i := first; i < last; i++ {
+			prefix := "    "
+			if i == selected {
+				prefix = "  › "
+			}
+			lines = append(lines, prefix+relayClip(matches[i].Name, 74))
+		}
+		lines = append(lines, fmt.Sprintf("    Showing %d–%d of %d stations", first+1, last, len(matches)))
+		view := m.View()
+		if !strings.Contains(view, strings.Join(lines, "\n")) || lipgloss.Width(view) > 80 || lipgloss.Height(view) > 18 ||
+			!strings.Contains(view, "Esc back · Ctrl+C quit") {
+			t.Fatalf("want visible matches %d–%d, selection %d, and keyboard help at 80×18:\n%s", first+1, last, selected+1, view)
+		}
+	}
+	for range 4 {
+		m, _ = feeSetupKey(m, "down")
+	}
+	assertWindow(m, 1, 3)
+	assertFeeSetupStationSubmission(t, m, strconv.FormatInt(matches[3].ID, 10))
+
+	n := len(matches)
+	for i := 4; i < n; i++ {
+		m, _ = feeSetupKey(m, "down")
+	}
+	assertWindow(m, n-3, n-1)
+	assertFeeSetupStationSubmission(t, m, strconv.FormatInt(matches[n-1].ID, 10))
+	edited, _ := feeSetupKey(m, "backspace")
+	assertWindow(edited, 0, -1)
+	assertFeeSetupStationSubmission(t, edited, "Jit")
+
+	m, _ = feeSetupKey(m, "tab")
+	assertWindow(m, 0, -1)
+	assertFeeSetupStationSubmission(t, m, "Jita")
+	m, _ = feeSetupKey(m, "shift+tab")
+	assertWindow(m, n-3, n-1)
+	for range 3 {
+		m, _ = feeSetupKey(m, "up")
+	}
+	assertWindow(m, n-4, n-4)
+}
+
+func TestFeeSetupStationPickerResetsOnEditAndEscape(t *testing.T) {
+	m := feeSetupTestModel(t)
+	for _, key := range []string{"1", "Jita", "down"} {
+		m, _ = feeSetupKey(m, key)
+	}
+	if m.stationSelection == 0 {
+		t.Fatal("expected a selected station before editing")
+	}
+	for _, tc := range []struct{ key, want string }{{" ", "Jita"}, {"n", "Jitan"}, {"backspace", "Jit"}, {"ctrl+u", ""}} {
+		edited, _ := feeSetupKey(m, tc.key)
+		if edited.stationSelection != 0 || strings.Contains(edited.View(), "\n  › ") {
+			t.Fatalf("%s left a station selected:\n%s", tc.key, edited.View())
+		}
+		assertFeeSetupStationSubmission(t, edited, tc.want)
+	}
+	m, cmd := feeSetupKey(m, "esc")
+	if cmd != nil || m.step != "choice" || m.input != "" || len(m.stationMatches) != 0 || m.stationSelection != 0 {
+		t.Fatalf("Escape did not leave and reset the station picker: %#v", m)
+	}
+	m, _ = feeSetupKey(m, "enter")
+	assertFeeSetupStationSubmission(t, m, "")
 }
 
 func TestFeeSetupSSOChoicesAndFailures(t *testing.T) {

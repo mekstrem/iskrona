@@ -14,6 +14,8 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
+const feeSetupStationRows = 3
+
 var runFirstRunFeeSetup = func(ctx context.Context, path string, c Config) (bool, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -36,6 +38,9 @@ type feeSetupModel struct {
 	config                       Config
 	step, input, source, message string
 	choice, width, height        int
+	stationMatches               []npcStationMatch
+	stationSelection             int // Zero uses the typed value; matches are one-based.
+	stationTop                   int
 	completed, cancelling, quit  bool
 	cancel                       context.CancelFunc
 	login                        func(context.Context, string) (Config, error)
@@ -86,6 +91,7 @@ func (m feeSetupModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if key == "esc" {
 			m.step, m.input, m.message = "choice", "", ""
+			m.stationMatches, m.stationSelection, m.stationTop = nil, 0, 0
 			return m, nil
 		}
 		m.message = ""
@@ -137,12 +143,34 @@ func (m feeSetupModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, tea.Quit
 			}
 		default:
+			previousInput := m.input
 			switch key {
+			case "down", "tab", "up", "shift+tab":
+				if m.step == "station" {
+					delta := 1
+					if key == "up" || key == "shift+tab" {
+						delta = -1
+					}
+					size := len(m.stationMatches) + 1
+					m.stationSelection = (m.stationSelection + delta + size) % size
+					switch {
+					case m.stationSelection == 0:
+						m.stationTop = 0
+					case m.stationSelection <= m.stationTop:
+						m.stationTop = m.stationSelection - 1
+					case m.stationSelection > m.stationTop+feeSetupStationRows:
+						m.stationTop = m.stationSelection - feeSetupStationRows
+					}
+				}
 			case "enter":
 				if m.step == "station" {
+					station, login := strings.TrimSpace(m.input), m.login
+					if m.stationSelection > 0 {
+						station = strconv.FormatInt(m.stationMatches[m.stationSelection-1].ID, 10)
+					}
+					m.stationMatches, m.stationSelection, m.stationTop = nil, 0, 0
 					ctx, cancel := context.WithCancel(m.ctx)
 					m.cancel, m.step = cancel, "login"
-					station, login := strings.TrimSpace(m.input), m.login
 					return m, func() tea.Msg {
 						c, err := login(ctx, station)
 						return feeSetupLoginResult{c, err}
@@ -189,6 +217,12 @@ func (m feeSetupModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					}
 				}
 			}
+			if m.step == "station" && m.input != previousInput {
+				m.stationMatches, m.stationSelection, m.stationTop = nil, 0, 0
+				if query := strings.TrimSpace(m.input); query != "" {
+					m.stationMatches = searchNPCStations(query, len(npcStationCatalog))
+				}
+			}
 		}
 	}
 	return m, nil
@@ -215,7 +249,30 @@ func (m feeSetupModel) View() string {
 		lines = append(lines, "", "SSO uses Jita 4-4 by default; you can choose another NPC station.", "Player structure fees must be entered manually.")
 		footer = "↑/↓ select · Enter choose · 1/2/3 choose · Esc/q quit"
 	case "station":
-		lines = append(lines, "EVE SSO · NPC sell broker fee and sales tax", "Reads Accounting, Broker Relations, and corporation/faction standings.", "Default: "+jita44Name, "", "NPC station name or ID (blank = default):", "> "+m.input+"▏", "", "Structure sell fees? Esc, then choose Manual fee setup.", "Refresh token stays in your OS credential store.")
+		lines = append(lines, "EVE SSO · NPC sell broker fee and sales tax", "Reads Accounting, Broker Relations, and corporation/faction standings.", "Default: "+jita44Name, "Search NPC stations by name, or enter an ID (blank = default):", "> "+m.input+"▏")
+		selectHelp, submit, resultRange := "", "default", ""
+		total := len(m.stationMatches)
+		switch {
+		case total > 0:
+			selectHelp, submit = "↑/↓ or Tab select · ", "typed value"
+			end := min(m.stationTop+feeSetupStationRows, total)
+			for i, match := range m.stationMatches[m.stationTop:end] {
+				line := "  " + match.Name
+				if m.stationSelection == m.stationTop+i+1 {
+					line = styles.selected.Render("› " + match.Name)
+					submit = "selection"
+				}
+				lines = append(lines, line)
+			}
+			if total > feeSetupStationRows {
+				resultRange = styles.muted.Render(fmt.Sprintf("  Showing %d–%d of %d stations", m.stationTop+1, end, total))
+			}
+		case strings.TrimSpace(m.input) != "":
+			lines = append(lines, styles.muted.Render("  No matches. You can still enter an exact name or ID."))
+			submit = "typed value"
+		}
+		footer = selectHelp + "Enter use " + submit + " · Esc back · Ctrl+C quit"
+		lines = append(lines, resultRange, "Structure sell fees? Esc, then choose Manual fee setup.", "Refresh token stays in your OS credential store.")
 	case "login":
 		lines = append(lines, "Complete EVE SSO in your browser…", "Reading skills and standings for your selected NPC station.")
 		if m.cancelling {
@@ -243,7 +300,10 @@ func (m feeSetupModel) View() string {
 		lines = append(lines, "", "Change fees later in [fees] in config.toml; use iskrona login for SSO.")
 		footer = "Enter save and open Market Relay · Esc back · Ctrl+C quit"
 	}
-	lines = append(lines, "", styles.error.Render(m.message), "", styles.footer.Render(footer))
+	if m.step != "station" {
+		lines = append(lines, "", styles.error.Render(m.message))
+	}
+	lines = append(lines, "", styles.footer.Render(footer))
 	width := 76
 	if m.width > 0 {
 		width = min(m.width-4, 100)
