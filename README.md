@@ -64,4 +64,4 @@ You can support development with an optional in-game ISK donation to **Pleiadian
 
 ## License and disclaimer
 
-ISKrona is released under the [MIT License](LICENSE). It is an independent project and is not affiliated with, endorsed by, or sponsored by CCP Games. EVE Online and related marks are the property of CCP Games.
+ISKrona's code is released under the [MIT License](LICENSE). The bundled EVE Online station data is © CCP hf. All rights reserved. ISKrona is an independent project and is not affiliated with, endorsed by, or sponsored by CCP Games. EVE Online and related marks are the property of CCP Games.
