@@ -43,6 +43,8 @@ func feeSetupKey(m feeSetupModel, key string) (feeSetupModel, tea.Cmd) {
 		msg = tea.KeyMsg{Type: tea.KeyDown}
 	case "backspace":
 		msg = tea.KeyMsg{Type: tea.KeyBackspace}
+	case " ":
+		msg = tea.KeyMsg{Type: tea.KeySpace, Runes: []rune{' '}}
 	}
 	next, cmd := m.Update(msg)
 	return next.(feeSetupModel), cmd
@@ -212,6 +214,44 @@ func TestFeeSetupCancellationKeepsPendingConfig(t *testing.T) {
 	c, err := LoadConfig(m.path)
 	if err != nil || c.Fees.Setup != "pending" || c.Fees.BuyBroker != .005 {
 		t.Fatalf("partial manual fees leaked: %#v, %v", c.Fees, err)
+	}
+}
+
+func TestFeeSetupStationInput(t *testing.T) {
+	for _, tc := range []struct {
+		name, input, want string
+		paste             bool
+	}{
+		{"typed full name", " " + jita44Name + " ", jita44Name, false},
+		{"typed alias", "Jita 4-4", "Jita 4-4", false},
+		{"typed station ID", "60003760", "60003760", false},
+		{"blank", " ", "", false},
+		{"pasted full name", " " + jita44Name + " ", jita44Name, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := feeSetupTestModel(t)
+			m.login = func(_ context.Context, station string) (Config, error) {
+				if station != tc.want {
+					t.Fatalf("login station = %q, want %q", station, tc.want)
+				}
+				return Config{}, nil
+			}
+			m, _ = feeSetupKey(m, "1")
+			if tc.paste {
+				next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(tc.input), Paste: true})
+				m = next.(feeSetupModel)
+			} else {
+				for _, r := range tc.input {
+					m, _ = feeSetupKey(m, string(r))
+				}
+			}
+			m, cmd := feeSetupKey(m, "enter")
+			if m.step != "login" || cmd == nil {
+				t.Fatal("SSO did not start")
+			}
+			defer m.cancel()
+			cmd()
+		})
 	}
 }
 
@@ -530,8 +570,8 @@ func TestLoginFeesSetupStateAndCancellation(t *testing.T) {
 				switch {
 				case strings.Contains(r.URL.Path, "/universe/stations/"):
 					return jsonResponse(http.StatusOK, `{"name":"Jita 4-4","owner":1000035,"race_id":1}`)
-				case strings.HasSuffix(r.URL.Path, "/corporations/1000035/"):
-					return jsonResponse(http.StatusOK, `{"faction_id":500001}`)
+				case r.URL.Host == "sde.evetech.net" && r.URL.Path == "/tranquility/latest/npcCorporations/1000035.json":
+					return jsonResponse(http.StatusOK, `{"factionID":500001}`)
 				case strings.Contains(r.URL.Path, "/skills/"):
 					return jsonResponse(http.StatusOK, `{"skills":[]}`)
 				case strings.Contains(r.URL.Path, "/standings/"):

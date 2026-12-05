@@ -292,13 +292,15 @@ func (c *eveClient) resolveStation(ctx context.Context, value string) (eveStatio
 		return eveStation{}, errors.New("selected location is not a supported NPC station; set fees manually for player structures")
 	}
 	var owner struct {
-		FactionID int64 `json:"faction_id"`
+		FactionID int64 `json:"factionID"`
 	}
-	if err := c.requestJSON(ctx, http.MethodGet, fmt.Sprintf("%s/corporations/%d/", eveAPIBase, station.OwnerID), nil, "", &owner); err != nil {
-		return eveStation{}, fmt.Errorf("load station owner corporation: %w", err)
+	// ESI's public corporation response can omit faction_id for NPC owners.
+	address := fmt.Sprintf("https://sde.evetech.net/tranquility/latest/npcCorporations/%d.json", station.OwnerID)
+	if err := c.requestJSON(ctx, http.MethodGet, address, nil, "", &owner); err != nil {
+		return eveStation{}, fmt.Errorf("load NPC faction for station %d owner corporation %d from CCP SDE (retry or set fees manually): %w", id, station.OwnerID, err)
 	}
-	if owner.FactionID == 0 {
-		return eveStation{}, errors.New("selected station owner has no NPC faction")
+	if owner.FactionID <= 0 {
+		return eveStation{}, fmt.Errorf("station %d owner corporation %d has no NPC faction in CCP SDE; set fees manually", id, station.OwnerID)
 	}
 	station.FactionID = owner.FactionID
 	return station, nil

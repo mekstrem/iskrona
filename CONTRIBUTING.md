@@ -36,6 +36,20 @@ For a stable build, check out the corresponding release tag before running `go b
 
 Keep changes idiomatic Go, formatted with `gofmt`, and limited to the issue or improvement being addressed. Avoid unrelated refactors in the same pull request.
 
+### Before tagging a release
+
+On the exact candidate commit, run the checks above and `go test -tags dev ./...`. Run the app's public station lookup against live EVE services without credentials:
+
+```powershell
+$env:ISKRONA_EVE_STATION_LIVE = '1'
+go test ./cmd/iskrona -run '^TestResolveStationLive$' -count=1 -v
+Remove-Item Env:ISKRONA_EVE_STATION_LIVE
+```
+
+In shells that accept inline environment assignments, use `ISKRONA_EVE_STATION_LIVE=1 go test ./cmd/iskrona -run '^TestResolveStationLive$' -count=1 -v`.
+
+The public check does not exercise login. Before releasing login changes, use the candidate binary in an isolated test account to complete browser sign-in, type a full station name, save the fee review, and verify the saved station and broker rate against EVE. Smoke-test other changed workflows and check the release archives and checksums. Record the candidate commit, passing checks, and anything not run. Rerun any required live check blocked by an upstream outage before tagging.
+
 ## Offline export simulation
 
 Run `go run -tags dev ./cmd/iskrona` and press `F3` on the dashboard to simulate an export without EVE running. The dev build embeds the real Odysseus export from `The Forge-Odysseus-2026.10.30 065638.txt`; `?` shows the dev-only shortcut.

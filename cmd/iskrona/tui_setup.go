@@ -179,7 +179,9 @@ func (m feeSetupModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			case "ctrl+u":
 				m.input = ""
 			default:
-				if msg.Type == tea.KeyRunes && !msg.Alt && len(m.input)+len(string(msg.Runes)) <= 240 {
+				if m.step == "station" && msg.Type == tea.KeySpace && !msg.Alt && len(m.input) < 240 {
+					m.input += " "
+				} else if msg.Type == tea.KeyRunes && !msg.Alt && len(m.input)+len(string(msg.Runes)) <= 240 {
 					for _, r := range msg.Runes {
 						if unicode.IsPrint(r) {
 							m.input += string(r)
