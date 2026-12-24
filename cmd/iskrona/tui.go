@@ -67,6 +67,7 @@ type marketRelayEvent struct {
 	isError    bool
 	autoCopy   bool
 	scanStatus bool
+	retryItem  string
 }
 
 // marketRelayRuntime is shared by the Bubble Tea event loop and the directory
@@ -125,6 +126,7 @@ type marketRelayModel struct {
 	toast         string
 	toastID       uint64
 	lastError     string
+	retryItem     string
 	scanError     string
 	devExport     tea.Cmd
 	checkUpdate   func() string
@@ -211,11 +213,16 @@ func marketRelayFileHandler(ctx context.Context, runtime *marketRelayRuntime, cl
 
 func marketRelayFileProcessor(ctx context.Context, runtime *marketRelayRuntime, clipboardOK bool, events chan<- tea.Msg, parse func(io.Reader) ([]Order, error)) func(string, *fileSignature) error {
 	return func(path string, expected *fileSignature) error {
-		sendMarketRelayEvent(ctx, events, marketRelayEvent{status: fmt.Sprintf("Processing %s…", filepath.Base(path))})
+		name := filepath.Base(path)
+		item := strings.TrimSuffix(name, filepath.Ext(name))
+		retry := func(err error) error {
+			sendMarketRelayEvent(ctx, events, marketRelayEvent{status: fmt.Sprintf("%s: %v; retrying", name, err), isError: true, retryItem: item})
+			return fmt.Errorf("%w: %w", errRetryFile, err)
+		}
+		sendMarketRelayEvent(ctx, events, marketRelayEvent{status: fmt.Sprintf("Processing %s…", name)})
 		f, err := os.Open(path)
 		if err != nil {
-			sendMarketRelayEvent(ctx, events, marketRelayEvent{status: fmt.Sprintf("%s: %v; retrying", filepath.Base(path), err), isError: true})
-			return fmt.Errorf("%w: %v", errRetryFile, err)
+			return retry(err)
 		}
 		defer f.Close()
 		check := func() (fileSignature, error) {
@@ -240,8 +247,7 @@ func marketRelayFileProcessor(ctx context.Context, runtime *marketRelayRuntime, 
 			err = errors.New("export changed since scan")
 		}
 		if err != nil {
-			sendMarketRelayEvent(ctx, events, marketRelayEvent{status: fmt.Sprintf("%s: %v; retrying", filepath.Base(path), err), isError: true})
-			return fmt.Errorf("%w: %v", errRetryFile, err)
+			return retry(err)
 		}
 		orders, parseErr := parse(f)
 		after, err := check()
@@ -253,8 +259,7 @@ func marketRelayFileProcessor(ctx context.Context, runtime *marketRelayRuntime, 
 			err = parseErr
 		}
 		if err != nil {
-			sendMarketRelayEvent(ctx, events, marketRelayEvent{status: fmt.Sprintf("%s: %v; retrying", filepath.Base(path), err), isError: true})
-			return fmt.Errorf("%w: %w", errRetryFile, err)
+			return retry(err)
 		}
 		if parseErr != nil {
 			sendMarketRelayEvent(ctx, events, marketRelayEvent{status: fmt.Sprintf("%s: %v", filepath.Base(path), parseErr), isError: true})
@@ -262,7 +267,7 @@ func marketRelayFileProcessor(ctx context.Context, runtime *marketRelayRuntime, 
 		}
 
 		c := runtime.configSnapshot()
-		snapshot := marketRelaySnapshotForOrders(strings.TrimSuffix(filepath.Base(path), filepath.Ext(path)), orders, c)
+		snapshot := marketRelaySnapshotForOrders(item, orders, c)
 
 		sendMarketRelayEvent(ctx, events, marketRelayEvent{snapshot: snapshot, orders: orders, status: "Market data updated", autoCopy: clipboardOK})
 		return nil
@@ -475,6 +480,12 @@ func (m marketRelayModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		copied := false
 		if msg.snapshot != nil {
+			if m.retryItem != "" && m.retryItem == msg.snapshot.item {
+				if m.toast == m.lastError {
+					m.toast = ""
+				}
+				m.lastError, m.retryItem = "", ""
+			}
 			m.orders = msg.orders
 			m.snapshot = msg.snapshot
 			if msg.orders != nil {
@@ -501,6 +512,9 @@ func (m marketRelayModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.status, m.isError = msg.status, msg.isError
 		if msg.isError || copied {
 			_, cmd := m.notify()
+			if msg.isError {
+				m.retryItem = msg.retryItem
+			}
 			return m, tea.Batch(waitForMarketRelayEvent(m.events), cmd)
 		}
 		return m, waitForMarketRelayEvent(m.events)
@@ -522,6 +536,7 @@ func (m *marketRelayModel) notify() (tea.Model, tea.Cmd) {
 	m.toast, m.toastID = m.status, m.toastID+1
 	if m.isError {
 		m.lastError = m.status
+		m.retryItem = ""
 	}
 	id := m.toastID
 	return *m, tea.Tick(3*time.Second, func(time.Time) tea.Msg { return marketRelayToastExpired(id) })
