@@ -1,5 +1,24 @@
 # Changelog
 
+## v0.5.0 — Unreleased
+
+### Added
+
+- Market Relay shows 5% depth prices, eligible volume and a fee-adjusted depth margin. Use `Y` / `B` to copy depth prices, or set `display.copy_price = "depth"` for automatic copy and `c`. Best prices remain the default. (#42)
+- First-run EVE setup searches an offline NPC station catalog as you type. Exact names, numeric IDs and blank input for Jita 4-4 still work. (#51)
+- The [user guide](docs/user-guide.md) and its screenshots are included in release archives. (#41, #59)
+
+### Fixed
+
+- Broker fees now apply the 100 ISK minimum per new NPC order. EVE login uses the station owner's faction for standings, and a stale fee review cannot overwrite a newer login. (#45, #47, #49, #51)
+- Depth excludes bids below the exact 10% cutoff. Zero-priced orders trigger a row-specific export error. Profit examples fit at 23 rows. (#46, #58, #61)
+- Market Relay retries temporary export read failures, clears retry messages after recovery and clears stale copy confirmations when no price is available. (#44, #50, #60)
+
+### Changed
+
+- Startup and `doctor` now use only `iskrona/config.toml`. Flat settings at that path still migrate automatically. (#48)
+- Updated terminal, operating system and credential store dependencies, including `x/sys` 0.51.0, `x/ansi` 0.12.1 and `go-keyring` 0.2.9. (#55, #56, #57)
+
 ## v0.4.0 — 2026-11-08
 
 ### Added
