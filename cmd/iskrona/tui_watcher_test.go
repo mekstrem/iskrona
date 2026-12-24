@@ -14,6 +14,25 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
+func TestMarketRelayRecoveryPreservesOtherNotifications(t *testing.T) {
+	m := newMarketRelayModel(relayTestConfig(), false, make(chan tea.Msg))
+	update := func(msg tea.Msg) {
+		next, _ := m.Update(msg)
+		m = next.(marketRelayModel)
+	}
+	const retry = "first.txt: read failed; retrying"
+	update(marketRelayEvent{status: retry, isError: true, retryItem: "first"})
+	update(marketRelayEvent{snapshot: &marketRelaySnapshot{item: "other"}})
+	if !strings.Contains(m.View(), retry) {
+		t.Fatal("unrelated export cleared the retry")
+	}
+	update(marketRelayEvent{status: "clipboard unavailable", isError: true})
+	update(marketRelayEvent{snapshot: &marketRelaySnapshot{item: "first"}})
+	if m.lastError != "clipboard unavailable" || m.toast != m.lastError {
+		t.Fatal("recovery cleared an unrelated error")
+	}
+}
+
 func TestMarketRelayWatcherReadRetry(t *testing.T) {
 	const header = "price,bid,jumps\n"
 	readErr := errors.New("injected read failure")
@@ -87,8 +106,11 @@ func TestMarketRelayWatcherReadRetry(t *testing.T) {
 				t.Errorf("attempts = %v, want a single consumed error", attempts)
 			}
 			var snapshots, failures int
+			model := newMarketRelayModel(relayTestConfig(), false, events)
 			for len(events) > 0 {
 				event := (<-events).(marketRelayEvent)
+				next, _ := model.Update(event)
+				model = next.(marketRelayModel)
 				if event.isError {
 					failures++
 					if !strings.Contains(event.status, tc.status) || strings.Contains(event.status, "retrying") != tc.retry {
@@ -100,6 +122,15 @@ func TestMarketRelayWatcherReadRetry(t *testing.T) {
 					if event.snapshot.item != "export" || len(event.orders) != 1 || event.orders[0].PriceCents != 10_000 {
 						t.Errorf("unexpected snapshot: %+v, orders: %+v", event.snapshot, event.orders)
 					}
+				}
+			}
+			if tc.retry {
+				if strings.Contains(model.View(), "retrying") {
+					t.Error("recovered export still shows a retry notification")
+				}
+				next, _ := model.Update(marketRelayToastExpired(model.toastID))
+				if strings.Contains(next.View(), "retrying") {
+					t.Error("retry error returned after notification expiry")
 				}
 			}
 			if failures != 1 || snapshots != wantSnapshots {
