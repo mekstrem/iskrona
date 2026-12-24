@@ -605,8 +605,11 @@ func TestMarketRelayDepthCopy(t *testing.T) {
 				t.Fatalf("auto-copy = %d, %q; want %d with label %q", copied, m.status, tc.want, tc.label)
 			}
 			profitRows := strings.Split(m.profitTable(newMarketRelayStyles(false, "default")), "\n")
-			if view := m.View(); !strings.Contains(view, profitRows[len(profitRows)-1]) {
-				t.Fatalf("depth section pushed the last profit example out of view:\n%s", view)
+			for _, height := range []int{22, 23, 24} {
+				m.height = height
+				if view := m.View(); !strings.Contains(view, profitRows[len(profitRows)-1]) {
+					t.Fatalf("depth section hid the last profit example at height %d:\n%s", height, view)
+				}
 			}
 			for _, key := range []struct {
 				key, label string
