@@ -841,7 +841,7 @@ func (m marketRelayModel) dashboard(styles marketRelayStyles, width int, roomy b
 			lines = append(lines, relayClip(recent.item, itemWidth)+"  "+summary)
 		}
 	} else if roomy {
-		if !hasDepth || m.dense || m.height > 22 {
+		if !hasDepth || m.dense || m.height >= 24 {
 			lines = append(lines, "")
 		}
 		if !m.dense && m.height >= 28 {
