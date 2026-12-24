@@ -150,12 +150,12 @@ func parseBool(s string) (bool, error) {
 	}
 }
 
-// parseCents parses a nonnegative decimal ISK amount exactly. More than two
+// parseCents parses a positive decimal ISK amount exactly. More than two
 // fractional digits are accepted only when the extra digits are zero.
 func parseCents(s string) (int64, error) {
 	s = strings.TrimSpace(s)
 	if s == "" || strings.HasPrefix(s, "-") {
-		return 0, errors.New("price must be a nonnegative decimal")
+		return 0, errors.New("price must be a positive decimal")
 	}
 	parts := strings.Split(s, ".")
 	if len(parts) > 2 || parts[0] == "" {
@@ -191,6 +191,9 @@ func parseCents(s string) (int64, error) {
 		return 0, errors.New("price is too large")
 	}
 	price := whole.Int64()
+	if price == 0 {
+		return 0, errors.New("price must be a positive decimal")
+	}
 	if RaiseTick(price) == 0 {
 		return 0, errors.New("price is too large to raise")
 	}
